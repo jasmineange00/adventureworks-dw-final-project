@@ -1,0 +1,48 @@
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: aw-sqlserver
+    # On a Mac with Apple Silicon (M1-M4), uncomment the next line and turn on "Use Rosetta" in Docker Desktop
+    # platform: linux/amd64
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "Adv3ntureW0rks"
+    ports:
+      - "1433:1433"
+    volumes:
+      - mssql-data:/var/opt/mssql
+      - ./backups:/var/opt/mssql/backup
+      - ./sql:/sql
+
+  postgres-dw:
+    image: postgres:16
+    container_name: aw-postgres-dw
+    environment:
+      POSTGRES_USER: dw_user
+      POSTGRES_PASSWORD: dw_pass
+      POSTGRES_DB: adventureworks_dw
+    ports:
+      - "5433:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./sql:/sql
+
+  airflow:
+    build: .
+    container_name: aw-airflow
+    command: standalone
+    ports:
+      - "8080:8080"
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW_CONN_MSSQL_AW: "mssql://sa:Adv3ntureW0rks@sqlserver:1433/AdventureWorks"
+      AIRFLOW_CONN_PG_DW: "postgres://dw_user:dw_pass@postgres-dw:5432/adventureworks_dw"
+    volumes:
+      - ./dags:/opt/airflow/dags
+    depends_on:
+      - sqlserver
+      - postgres-dw
+
+volumes:
+  mssql-data:
+  pg-data:
