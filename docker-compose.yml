@@ -2,8 +2,7 @@ services:
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
     container_name: aw-sqlserver
-    # On a Mac with Apple Silicon (M1-M4), uncomment the next line and turn on "Use Rosetta" in Docker Desktop
-    # platform: linux/amd64
+    
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: "Adv3ntureW0rks"

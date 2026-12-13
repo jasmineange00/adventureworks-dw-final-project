@@ -1,10 +1,11 @@
+-- Restores AW_Source_1.bak as the AdventureWorks database
 SET NOCOUNT ON;
 USE master;
 GO
 
 DECLARE @bak NVARCHAR(400) = N'/var/opt/mssql/backup/AW_Source_1.bak';
 
--- 1. Read the list of files inside the backup (column layout of SQL Server 2016-2022)
+-- Read the file names inside the backup
 DECLARE @files TABLE (
     LogicalName          NVARCHAR(128),
     PhysicalName         NVARCHAR(260),
@@ -31,7 +32,7 @@ DECLARE @files TABLE (
 );
 INSERT INTO @files EXEC (N'RESTORE FILELISTONLY FROM DISK = N''' + @bak + N'''');
 
--- 2. Build one MOVE clause per file (data -> .mdf, log -> .ldf)
+-- Build the MOVE part for each file
 DECLARE @move NVARCHAR(MAX) = N'';
 SELECT @move = @move
      + N', MOVE N''' + REPLACE(LogicalName, N'''', N'''''') + N''' TO N''/var/opt/mssql/data/AdventureWorks_'
@@ -44,7 +45,7 @@ ORDER BY FileID;
 PRINT 'Files found in backup:';
 SELECT LogicalName, [Type] FROM @files ORDER BY FileID;
 
--- 3. Kick out other connections, restore over the existing database, re-open it
+-- Restore over the existing database
 IF DB_ID(N'AdventureWorks') IS NOT NULL
     ALTER DATABASE AdventureWorks SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
 

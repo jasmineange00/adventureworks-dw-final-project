@@ -1,10 +1,9 @@
-# Database backups are too large for GitHub and must not be shared
-backups/*
-!backups/.gitkeep
+backups/
 *.bak
 
-# Airflow / Python leftovers
 logs/
 __pycache__/
 *.pyc
 .env
+
+.vscode/

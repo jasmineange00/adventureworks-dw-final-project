@@ -1,10 +1,4 @@
-"""
-adventureworks_full_etl
-SQL Server (AdventureWorks OLTP) -> PostgreSQL data warehouse
-  1. Extract & Stage   : truncate stg tables, copy fresh data from SQL Server
-  2. Load Dimensions   : SCD Type 2 (DimProduct), SCD Type 1 (DimCustomer, DimSalesTerritory), DimDate
-  3. Load Fact         : FactSales with a time-aware lookup of the product version
-"""
+# AdventureWorks ETL: SQL Server -> PostgreSQL data warehouse
 import logging
 from datetime import datetime
 
@@ -14,7 +8,6 @@ from airflow.providers.microsoft.mssql.hooks.mssql import MsSqlHook
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from psycopg2.extras import execute_values
 
-# All SQL lives in dags/sql_queries.py
 from sql_queries import (
     EXTRACT_PRODUCT_SQL, EXTRACT_CUSTOMER_SQL, EXTRACT_TERRITORY_SQL, EXTRACT_SALES_SQL,
     EFFECTIVE_TS_SQL, SCD2_EXPIRE_SQL, SCD2_INSERT_SQL,
@@ -25,15 +18,14 @@ from sql_queries import (
 MSSQL_CONN_ID = "mssql_aw"
 PG_CONN_ID = "pg_dw"
 log = logging.getLogger(__name__)
-  
-# Python callables
-  
+
+
+# Copy rows from SQL Server into a staging table
 def extract_to_staging(source_sql, target_table, columns):
-    """Read rows from SQL Server and bulk-insert them into an (emptied) staging table."""
     rows = MsSqlHook(mssql_conn_id=MSSQL_CONN_ID).get_records(source_sql)
     conn = PostgresHook(postgres_conn_id=PG_CONN_ID).get_conn()
     try:
-        with conn:                      # one transaction: commit on success, rollback on error
+        with conn:
             with conn.cursor() as cur:
                 cur.execute(f"TRUNCATE TABLE {target_table};")
                 if rows:
@@ -48,8 +40,9 @@ def extract_to_staging(source_sql, target_table, columns):
     log.info("Extracted %s rows into %s", len(rows), target_table)
     return len(rows)
 
+
+# Run one SQL statement in PostgreSQL
 def run_pg(sql, label):
-    """Run one SQL statement in PostgreSQL and log how many rows it touched."""
     conn = PostgresHook(postgres_conn_id=PG_CONN_ID).get_conn()
     try:
         with conn:
@@ -59,8 +52,9 @@ def run_pg(sql, label):
     finally:
         conn.close()
 
+
+# SCD Type 2: expire changed rows, then insert the new versions
 def load_dim_product():
-    """SCD Type 2: expire changed rows, then insert new versions / new products."""
     conn = PostgresHook(postgres_conn_id=PG_CONN_ID).get_conn()
     try:
         with conn:
@@ -77,8 +71,9 @@ def load_dim_product():
     finally:
         conn.close()
 
+
+# Reload FactSales and check that no sales line was lost
 def load_fact_sales():
-    """Truncate & reload FactSales, then warn if any staged sales line found no dimension match."""
     conn = PostgresHook(postgres_conn_id=PG_CONN_ID).get_conn()
     try:
         with conn:
@@ -94,18 +89,17 @@ def load_fact_sales():
     if inserted != staged:
         log.warning("%s sales lines were NOT loaded - run the orphan check query (Q5)", staged - inserted)
 
-# DAG definition
 
 with DAG(
     dag_id="adventureworks_full_etl",
     description="AdventureWorks SQL Server -> PostgreSQL DW with SCD Type 2 on products",
     start_date=datetime(2025, 1, 1),
-    schedule=None,          # run manually with the Trigger button
+    schedule=None,
     catchup=False,
     tags=["dw1", "final-project", "scd2"],
 ) as dag:
 
-    # ---- Step 1: Extract & Stage ----
+    # Extract & Stage
     extract_product = PythonOperator(
         task_id="extract_product",
         python_callable=extract_to_staging,
@@ -144,7 +138,7 @@ with DAG(
         },
     )
 
-    # ---- Step 2: Load Dimensions ----
+    # Load Dimensions
     load_dim_product_task = PythonOperator(
         task_id="load_dim_product",
         python_callable=load_dim_product,
@@ -165,13 +159,13 @@ with DAG(
         op_kwargs={"sql": LOAD_DIM_DATE_SQL, "label": "DimDate insert"},
     )
 
-    # ---- Step 3: Load Fact ----
+    # Load Fact
     load_fact_sales_task = PythonOperator(
         task_id="load_fact_sales",
         python_callable=load_fact_sales,
     )
 
-    # ---- Dependencies ----
+    # Task order
     extract_product >> load_dim_product_task
     extract_customer >> load_dim_customer
     extract_territory >> load_dim_territory

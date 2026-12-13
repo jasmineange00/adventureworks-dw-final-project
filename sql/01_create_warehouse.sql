@@ -1,7 +1,8 @@
+-- Creates the staging and warehouse tables
 CREATE SCHEMA IF NOT EXISTS stg;
 CREATE SCHEMA IF NOT EXISTS dw;
 
--- ---------- STAGING: raw copies of the source, truncated every run ----------
+-- Staging tables
 CREATE TABLE IF NOT EXISTS stg.Product_Raw (
     ProductID      INT,
     Name           VARCHAR(100),
@@ -42,11 +43,10 @@ CREATE TABLE IF NOT EXISTS stg.Sales_Raw (
     LineTotal           NUMERIC(38,6)
 );
 
--- ---------- DIMENSIONS ----------
--- SCD Type 2: one row per VERSION of a product
+-- DimProduct (SCD Type 2)
 CREATE TABLE IF NOT EXISTS dw.DimProduct (
-    ProductKey     SERIAL PRIMARY KEY,           -- surrogate key (new for every version)
-    ProductID      INT NOT NULL,                 -- business key from SQL Server
+    ProductKey     SERIAL PRIMARY KEY,           -- surrogate key
+    ProductID      INT NOT NULL,                 -- business key
     ProductName    VARCHAR(100),
     ProductNumber  VARCHAR(50),
     Color          VARCHAR(30),
@@ -56,14 +56,14 @@ CREATE TABLE IF NOT EXISTS dw.DimProduct (
     ValidTo        TIMESTAMP NOT NULL DEFAULT '9999-12-31',
     IsCurrent      BOOLEAN   NOT NULL DEFAULT TRUE
 );
--- only 1 current row per product is allowed
+-- only one current row per product
 CREATE UNIQUE INDEX IF NOT EXISTS ux_dimproduct_current
     ON dw.DimProduct (ProductID) WHERE IsCurrent;
--- speeds up the time-aware lookup in the fact load
+-- for the time-aware join
 CREATE INDEX IF NOT EXISTS ix_dimproduct_lookup
     ON dw.DimProduct (ProductID, ValidFrom, ValidTo);
 
--- SCD Type 1: one row per customer, overwritten on change
+-- DimCustomer (SCD Type 1)
 CREATE TABLE IF NOT EXISTS dw.DimCustomer (
     CustomerKey   SERIAL PRIMARY KEY,
     CustomerID    INT NOT NULL UNIQUE,
@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS dw.DimCustomer (
     LastUpdated   TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
--- SCD Type 1
+-- DimSalesTerritory (SCD Type 1)
 CREATE TABLE IF NOT EXISTS dw.DimSalesTerritory (
     TerritoryKey       SERIAL PRIMARY KEY,
     TerritoryID        INT NOT NULL UNIQUE,
@@ -86,20 +86,21 @@ CREATE TABLE IF NOT EXISTS dw.DimSalesTerritory (
     LastUpdated        TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
+-- DimDate
 CREATE TABLE IF NOT EXISTS dw.DimDate (
-    DateKey    INT PRIMARY KEY,          -- e.g. 20130615
+    DateKey    INT PRIMARY KEY,          -- YYYYMMDD
     FullDate   DATE NOT NULL UNIQUE,
     Year       INT,
     Quarter    INT,
     Month      INT,
     MonthName  VARCHAR(10),
     Day        INT,
-    DayOfWeek  INT,                      -- 1 = Monday ... 7 = Sunday
+    DayOfWeek  INT,
     DayName    VARCHAR(10),
     IsWeekend  BOOLEAN
 );
 
--- ---------- FACT ----------
+-- FactSales
 CREATE TABLE IF NOT EXISTS dw.FactSales (
     SalesKey            BIGSERIAL PRIMARY KEY,
     SalesOrderID        INT NOT NULL,

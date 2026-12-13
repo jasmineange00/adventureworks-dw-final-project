@@ -1,16 +1,10 @@
-"""
-sql_queries.py - every SQL statement used by the adventureworks_full_etl DAG.
-Owned by Partner B. Imported by dags/adventureworks_full_etl.py.
-"""
-
-# 1. EXTRACT queries (T-SQL, executed on SQL Server)
+# Extract (SQL Server)
 EXTRACT_PRODUCT_SQL = """
 SELECT ProductID, Name, ProductNumber, Color, StandardCost, ListPrice, ModifiedDate
 FROM Production.Product;
 """
 
-# LEFT JOINs keep store (reseller) customers, who have no Person row.
-# An inner join would drop them, and then their sales could not be loaded.
+# LEFT JOIN keeps store customers that have no Person row
 EXTRACT_CUSTOMER_SQL = """
 SELECT c.CustomerID, c.PersonID, c.StoreID, c.TerritoryID,
        p.FirstName, p.LastName,
@@ -25,7 +19,7 @@ SELECT TerritoryID, Name, CountryRegionCode, [Group] AS TerritoryGroup
 FROM Sales.SalesTerritory;
 """
 
-# Header + detail joined in the source query (required by the brief)
+# Sales header + detail
 EXTRACT_SALES_SQL = """
 SELECT d.SalesOrderID, d.SalesOrderDetailID, h.OrderDate, h.CustomerID, h.TerritoryID,
        d.ProductID, d.OrderQty, d.UnitPrice, d.UnitPriceDiscount, d.LineTotal
@@ -33,17 +27,16 @@ FROM Sales.SalesOrderHeader h
 JOIN Sales.SalesOrderDetail d ON d.SalesOrderID = h.SalesOrderID;
 """
 
-# 2. DIMENSION SQL (PostgreSQL)
+# Dimensions (PostgreSQL)
 
-# Change date for this run = day after the latest order already loaded.
-# First run: FactSales is empty -> NOW() (nothing gets expired on the first run anyway).
+# Change date = day after the last loaded order
 EFFECTIVE_TS_SQL = """
 SELECT COALESCE(MAX(d.FullDate) + INTERVAL '1 day', NOW()::timestamp)::timestamp
 FROM dw.FactSales f
 JOIN dw.DimDate d ON d.DateKey = f.DateKey;
 """
 
-# SCD2 step A - EXPIRE: close the current version of every product whose price changed
+# SCD Type 2: expire products whose price changed
 SCD2_EXPIRE_SQL = """
 UPDATE dw.DimProduct d
 SET    ValidTo   = %(eff)s,
@@ -54,9 +47,7 @@ WHERE  d.ProductID = s.ProductID
   AND  d.ListPrice IS DISTINCT FROM s.ListPrice;
 """
 
-# SCD2 step B - INSERT: any staged product that now has no current row gets one.
-#   * product seen before (it was just expired) -> new version starts at the change date
-#   * brand-new product                          -> valid for all history (1900-01-01)
+# SCD Type 2: insert new versions and new products
 SCD2_INSERT_SQL = """
 INSERT INTO dw.DimProduct
        (ProductID, ProductName, ProductNumber, Color, StandardCost, ListPrice,
@@ -73,7 +64,7 @@ WHERE NOT EXISTS (SELECT 1 FROM dw.DimProduct c
                   WHERE c.ProductID = s.ProductID AND c.IsCurrent);
 """
 
-# SCD1 upsert: insert new customers, overwrite names of existing ones (only if something changed)
+# SCD Type 1: customers
 LOAD_DIM_CUSTOMER_SQL = """
 INSERT INTO dw.DimCustomer AS t (CustomerID, PersonID, StoreID, FirstName, LastName, CustomerName, TerritoryID, LastUpdated)
 SELECT CustomerID, PersonID, StoreID, FirstName, LastName, CustomerName, TerritoryID, NOW()
@@ -91,7 +82,7 @@ WHERE (t.FirstName, t.LastName, t.CustomerName, t.TerritoryID)
       (EXCLUDED.FirstName, EXCLUDED.LastName, EXCLUDED.CustomerName, EXCLUDED.TerritoryID);
 """
 
-# SCD1 upsert for territories
+# SCD Type 1: territories
 LOAD_DIM_TERRITORY_SQL = """
 INSERT INTO dw.DimSalesTerritory AS t (TerritoryID, TerritoryName, CountryRegionCode, TerritoryGroup, LastUpdated)
 SELECT TerritoryID, Name, CountryRegionCode, TerritoryGroup, NOW()
@@ -106,7 +97,7 @@ WHERE (t.TerritoryName, t.CountryRegionCode, t.TerritoryGroup)
       (EXCLUDED.TerritoryName, EXCLUDED.CountryRegionCode, EXCLUDED.TerritoryGroup);
 """
 
-# One row per calendar day between the first and last order date (re-runs only add missing days)
+# One row per day
 LOAD_DIM_DATE_SQL = """
 INSERT INTO dw.DimDate (DateKey, FullDate, Year, Quarter, Month, MonthName, Day, DayOfWeek, DayName, IsWeekend)
 SELECT TO_CHAR(g.dt, 'YYYYMMDD')::INT,
@@ -126,8 +117,7 @@ FROM generate_series(
 ON CONFLICT (DateKey) DO NOTHING;
 """
 
-# 3. FACT SQL (PostgreSQL) - reload with the time-aware join
-
+# Fact (PostgreSQL)
 LOAD_FACT_SALES_SQL = """
 INSERT INTO dw.FactSales
        (SalesOrderID, SalesOrderDetailID, DateKey, ProductKey, CustomerKey, TerritoryKey,
@@ -139,7 +129,7 @@ FROM stg.Sales_Raw s
 JOIN dw.DimDate           dd ON dd.FullDate    = s.OrderDate::DATE
 JOIN dw.DimCustomer       dc ON dc.CustomerID  = s.CustomerID
 JOIN dw.DimSalesTerritory dt ON dt.TerritoryID = s.TerritoryID
--- THE HARD PART: pick the product version that was valid on the order date
+-- time-aware join
 JOIN dw.DimProduct        dp ON dp.ProductID   = s.ProductID
                             AND s.OrderDate   >= dp.ValidFrom
                             AND s.OrderDate   <  dp.ValidTo;
